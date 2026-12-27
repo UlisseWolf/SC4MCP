@@ -3,6 +3,14 @@
 All notable changes to SC4MCP are listed here, newest first. Versions follow
 [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+- New tools: `set_altitude` (terrain vertices, can be undone), `apply_terrain_brush` (the game's terrain brushes, with
+  a size cap), `place_building` and `place_text_decal`.
+- Fixed: `set_terrain` reported success but changed nothing (the game's `SetCellAltitude` command does nothing). It can
+  now be undone.
+- Fixed: game commands with arguments (for example `GetCellAltitude 10 20`) failed with "no command registered".
+
 ## 1.5.0
 
 - Game commands: SC4MCP runs the game's own command system (the commands of Lua test scripts and of the

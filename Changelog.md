@@ -3,6 +3,19 @@
 All notable changes to SC4MCP are listed here, newest first. Versions follow
 [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+- `query_cell` gives the travellers on the cell, per type (walk, car, passenger train and so on). `save_city` gets
+  `quick`.
+- Fixed: game commands with arguments (for example `GetCellAltitude 10 20`) failed with "no command registered".
+  This broke `get_terrain`, `place_lot`, `place_network`, `demolish` and `run_game_command`.
+- Fixed: `get_building_properties` crashed the game on a property with a single 64-bit value.
+- Fixed: `list_region_cities` found no tiles, so `load_city` could not open one.
+- Fixed: `place_lot` previewed the wrong cells: `x` and `z` are the middle cell of the lot, not its corner.
+- Fixed: tools that run a game command said `applied: true` when the game refused it.
+- Fixed: one text that is not UTF-8 (for example an exemplar name with an accent) made a tool fail.
+- Fixed: `save_city` reported a timeout when the save took longer than 10 seconds.
+
 ## 1.5.0
 
 - Game commands: SC4MCP runs the game's own command system (the commands of Lua test scripts and of the

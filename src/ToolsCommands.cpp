@@ -18,6 +18,10 @@
 #include "cIGZCommandParameterSet.h"
 #include "cIGZCommandServer.h"
 #include "cIGZVariant.h"
+#include "cIGZWin.h"
+#include "cIGZWinMgr.h"
+#include "cIGZWinOptGrp.h"
+#include "cIGZWinTextEdit.h"
 #include "cISC4BuildingDevelopmentSimulator.h"
 #include "cISC4FloraSimulator.h"
 #include "cISC4App.h"
@@ -42,6 +46,7 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <set>
 #include <thread>
 
@@ -529,7 +534,7 @@ namespace
 		if (const KnownCommand* known = FindKnown(name)) plan["summary"] = known->summary;
 		std::string why;
 		if (!ClassAllowed(kind, why)) plan["error"] = "\"" + name + "\" is a " + ClassName(kind) + " command: " + why + ".";
-		if (kind == C::Modal) plan["warning"] = "This command opens a modal dialog: the game waits for the player and SC4MCP's other tools time out until the dialog is closed.";
+		if (kind == C::Modal) plan["warning"] = "This command opens a modal dialog: the game time stops until the dialog is closed (list_dialogs, press_dialog_button).";
 		return plan;
 	}
 
@@ -1318,6 +1323,203 @@ namespace
 		return out;
 	}
 
+	// ------------------------------------------------------------------------------------------------- recorder
+	//
+	// The AnimationRecorder command opens the game's own recorder: a small window and an outline round the area to
+	// record. While it records, it pauses the animations and steps them by one frame interval for each picture, so the
+	// result is smooth at any frame rate. It keeps at most 128 frames and writes them when that buffer is full. At the
+	// end it asks whether to write the rest, and then reports the folder.
+
+	constexpr uint32_t kRecorderWindow = 0x6ACB1AF1, kRecorderOutline = 0x6ACB1C40, kRecorderStart = 0x080293A3, kRecorderClose = 0x080293A4;
+	constexpr uint32_t kMessageBoxYes = 0x5301814C;
+	const char* const kRecorderSection = "Animation Recorder";
+	const char* const kRecorderFolderKey = "Output Directory";
+
+	cIGZWin* FindWindow(uint32_t id)
+	{
+		cIGZWinMgrPtr windows;
+		cIGZWin* main = windows ? windows->GetMainWindow() : nullptr;
+		return main ? main->GetChildWindowFromIDRecursive(id) : nullptr;
+	}
+
+	// The recorder reads its output folder from the game's INI file, when its window opens.
+	std::string RecorderIni()
+	{
+		cISC4AppPtr app;
+		cRZBaseString path;
+		if (app) app->GetAppIniFilePath(path);
+		return path.ToChar();
+	}
+
+	// Window enumeration callback: collects the text fields of the recorder, which have no IDs.
+	bool AddTextEdit(cIGZWin*, uint32_t, void* child, void* context)
+	{
+		static_cast<std::vector<cIGZWinTextEdit*>*>(context)->push_back(static_cast<cIGZWinTextEdit*>(child));
+		return true;
+	}
+
+	bool FindOptionGroup(cIGZWin*, uint32_t, void* child, void* context)
+	{
+		*static_cast<cIGZWinOptGrp**>(context) = static_cast<cIGZWinOptGrp*>(child);
+		return false;
+	}
+
+	json StartRecorder(const json& arguments, int interval, double seconds, int format)
+	{
+		cIGZWin* window = FindWindow(kRecorderWindow);
+		cIGZWin* outline = FindWindow(kRecorderOutline);
+		if (!window || !outline) return Error("The animation recorder did not open.");
+		std::vector<cIGZWinTextEdit*> edits;
+		window->EnumChildren(GZIID_cIGZWinTextEdit, AddTextEdit, &edits);
+		cIGZWinOptGrp* group = nullptr;
+		window->EnumChildren(GZIID_cIGZWinOptGrp, FindOptionGroup, &group);
+		cIGZWin* start = window->GetChildWindowFromID(kRecorderStart);
+		if (edits.size() != 3 || !group || !start) return Error("The animation recorder window has other fields than expected.");
+		std::sort(edits.begin(), edits.end(), [](cIGZWinTextEdit* a, cIGZWinTextEdit* b)
+		{
+			return std::pair(a->AsIGZWin()->GetT(), a->AsIGZWin()->GetL()) < std::pair(b->AsIGZWin()->GetT(), b->AsIGZWin()->GetL());
+		});
+
+		cIGZWin* view = outline->GetParentWin();
+		const json crop = arguments.value("crop", json::object());
+		const int32_t x = crop.value("x", 0), y = crop.value("y", 0);
+		const int32_t width = crop.value("width", view->GetW() - x), height = crop.value("height", view->GetH() - y);
+		if (x < 0 || y < 0 || width < 2 || height < 2 || x + width > view->GetW() || y + height > view->GetH())
+		{
+			return Error("crop must be inside the city view (" + std::to_string(view->GetW()) + " x " + std::to_string(view->GetH()) + ").");
+		}
+		edits[0]->SetText(cRZBaseString("frame"), false);
+		edits[1]->SetText(cRZBaseString(std::to_string(interval).c_str()), false);
+		edits[2]->SetText(cRZBaseString(std::to_string(seconds).c_str()), false);
+		group->SetValue(format);
+		outline->SetArea(x - 1, y - 1, x + width + 1, y + height + 1); // the recorder leaves out the line itself
+		window->GZWinMoveTo(view->GetW(), window->GetT());             // not in the picture
+		ClickWindow(start);
+		return json{ {"x", x}, {"y", y}, {"width", width}, {"height", height} };
+	}
+
+	json RecorderState()
+	{
+		cIGZWin* window = FindWindow(kRecorderWindow);
+		cIGZWin* start = window ? window->GetChildWindowFromID(kRecorderStart) : nullptr;
+		if (!start) return Error("The animation recorder was closed.");
+		const cIGZString* caption = start->GetCaption();
+		return json{ {"recording", caption && std::string(caption->ToChar()) == "Stop"}, {"dialogs", ModalDialogs()} };
+	}
+
+	json PressRecorderButton(uint32_t id)
+	{
+		cIGZWin* window = FindWindow(kRecorderWindow);
+		cIGZWin* button = window ? window->GetChildWindowFromID(id) : nullptr;
+		if (button) ClickWindow(button);
+		return json{ {"open", window != nullptr} };
+	}
+
+	// Puts the window back in view, because the game remembers its place. It handles the click on its next frames.
+	void CloseRecorder()
+	{
+		for (int wait = 0; wait < 25; ++wait)
+		{
+			bool error = false;
+			const json state = OnGameThread([wait]() -> json
+			{
+				cIGZWin* window = FindWindow(kRecorderWindow);
+				if (!window || wait > 0) return json{ {"open", window != nullptr} };
+				window->GZWinMoveTo(4, window->GetT());
+				return PressRecorderButton(kRecorderClose);
+			}, error);
+			if (error || !state["open"].get<bool>()) return;
+			std::this_thread::sleep_for(std::chrono::milliseconds(200));
+		}
+	}
+
+	json RecordAnimation(const json& arguments, bool& isError, const Tools::Progress& progress)
+	{
+		// The game has one recorder. A client that gave up waiting can call again while it still runs.
+		static std::mutex recorderMutex;
+		const std::unique_lock<std::mutex> lock(recorderMutex, std::try_to_lock);
+		if (!lock.owns_lock()) { isError = true; return Error("A recording is still running. Try again when it is finished."); }
+
+		const std::string format = Lower(arguments.value("format", std::string("png")));
+		const int type = format == "bmp" ? 1 : format == "png" ? 2 : format == "jpg" ? 3 : 0;
+		if (type == 0) { isError = true; return Error("format must be png, jpg or bmp."); }
+		const int interval = std::clamp(arguments.value("interval_ms", 50), 10, 1000);
+		const double seconds = std::clamp(arguments.value("seconds", 5.0), 0.1, 120.0);
+		const int timeout = std::clamp(arguments.value("timeout_seconds", 300), 5, 600);
+		const int frames = static_cast<int>(1000.0 / interval * seconds);
+		if (frames < 1) { isError = true; return Error("seconds must be at least one interval_ms."); }
+
+		char stamp[32];
+		const auto now = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
+		std::tm local{};
+		localtime_s(&local, &now);
+		std::strftime(stamp, sizeof(stamp), "%Y%m%d_%H%M%S", &local);
+		const std::filesystem::path folder = DataFolder((std::string("SC4MCP_recordings\\") + stamp).c_str());
+
+		CloseRecorder();
+		const json path = OnGameThread([] { return json{ {"ini", RecorderIni()} }; }, isError);
+		if (isError) return path;
+		const std::string ini = path["ini"];
+		if (ini.empty()) { isError = true; return Error("Could not find the game's INI file."); }
+		char oldFolder[MAX_PATH]{};
+		GetPrivateProfileStringA(kRecorderSection, kRecorderFolderKey, "", oldFolder, MAX_PATH, ini.c_str());
+		WritePrivateProfileStringA(kRecorderSection, kRecorderFolderKey, (folder.generic_string() + "/").c_str(), ini.c_str());
+		json rect = OnGameThread([] { return Execute("AnimationRecorder"); }, isError);
+		if (!isError)
+		{
+			std::this_thread::sleep_for(std::chrono::milliseconds(300));
+			rect = OnGameThread([arguments, interval, seconds, type] { return StartRecorder(arguments, interval, seconds, type); }, isError);
+		}
+
+		std::string note;
+		bool started = false;
+		const auto begin = std::chrono::steady_clock::now();
+		auto deadline = begin + std::chrono::seconds(timeout);
+		if (!isError)
+		{
+			while (true)
+			{
+				std::this_thread::sleep_for(std::chrono::milliseconds(300));
+				bool readError = false;
+				const json state = OnGameThread(RecorderState, readError);
+				if (state.contains("dialogs") && !state["dialogs"].empty())
+				{
+					// First "Would you like to write out the animation frames?" (No, Yes), then the report (OK).
+					const json& dialog = state["dialogs"][0];
+					if (dialog["title"] != "Animation Recorder" || dialog["buttons"].empty()) { note = "Another dialog holds the recorder (list_dialogs)."; break; }
+					json button = dialog["buttons"][0]["id"];
+					for (const json& b : dialog["buttons"]) if (b["id"] == Hex(kMessageBoxYes)) button = b["id"];
+					const json press{ {"dialog", dialog["id"]}, {"button", button} };
+					OnGameThread([press] { return PressDialogButton(press); }, readError);
+					started = true;
+				}
+				else if (state.value("recording", false)) started = true;
+				else if (started && !readError) break;
+				else if (!readError && std::chrono::steady_clock::now() >= begin + std::chrono::seconds(5)) { note = "The recorder did not start."; break; }
+				if (std::chrono::steady_clock::now() >= deadline)
+				{
+					if (!note.empty()) break;
+					// Stop, and give the recorder time to write what it has.
+					note = "Stopped after timeout_seconds: not all frames were recorded.";
+					deadline += std::chrono::seconds(60);
+					OnGameThread([] { return PressRecorderButton(kRecorderStart); }, readError);
+				}
+				if (progress) progress(std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count(), timeout, "Recording");
+			}
+		}
+		CloseRecorder();
+		WritePrivateProfileStringA(kRecorderSection, kRecorderFolderKey, oldFolder[0] ? oldFolder : nullptr, ini.c_str());
+		if (isError) return rect;
+
+		size_t files = 0;
+		std::error_code error;
+		for ([[maybe_unused]] const auto& entry : std::filesystem::directory_iterator(folder, error)) ++files;
+		json out{ {"folder", folder.string()}, {"frames", files}, {"interval_ms", interval}, {"rect", rect} };
+		if (note.empty() && files < static_cast<size_t>(frames)) note = "The game wrote fewer frames than expected (" + std::to_string(frames) + ").";
+		if (!note.empty()) out["note"] = note;
+		return out;
+	}
+
 	// ------------------------------------------------------------------------------------------------- camera
 
 	json SetCamera(const json& arguments)
@@ -1446,7 +1648,7 @@ namespace ToolsCommon
 				const CommandClass kind = Classify(FirstToken(line));
 				if ((kind == C::Read || kind == C::View) && !arguments.value("dry_run", false))
 				{
-					return OnGameThread([&] { return Execute(line); }, isError);
+					return OnGameThread([line] { return Execute(line); }, isError);
 				}
 				return guardedCommand(arguments, isError, context);
 			} });
@@ -1472,6 +1674,12 @@ namespace ToolsCommon
 			"Takes a screenshot of the game window (as the game's TakeSnapshot command) into SC4MCP_screenshots next to the DLL and returns it as an image the assistant can look at (PNG or JPEG up to 4 MB). crop = {x, y, width, height} in window pixels (default the whole window); format png (default), jpg or bmp; return_image=false returns only the file path. set_camera first to frame the view.",
 			Schema({ {"format", {{"type", "string"}}}, {"crop", {{"type", "object"}}}, {"return_image", {{"type", "boolean"}}} }), Permission::Read,
 			[](const json& arguments, bool& isError, const Tools::Context&) { return TakeSnapshot(arguments, isError); } });
+
+		tools.push_back({ "record_animation",
+			"Records the city view with the game's own animation recorder and writes one picture for each frame into a new folder in SC4MCP_recordings next to the DLL. The recorder steps the animations (trains, cars, effects) by interval_ms for each frame, so the result is smooth at any frame rate; the time in the city is not the real time. seconds is the length of the animation (default 5, at most 120), interval_ms the time between frames (10-1000, default 50); crop = {x, y, width, height} in window pixels (default the whole view); format png (default), jpg or bmp. The game must run (set_speed 1 or higher). set_camera first to frame the view.",
+			Schema({ {"seconds", {{"type", "number"}, {"minimum", 0.1}, {"maximum", 120}}}, {"interval_ms", {{"type", "integer"}, {"minimum", 10}, {"maximum", 1000}}},
+				{"crop", {{"type", "object"}}}, {"format", {{"type", "string"}}}, {"timeout_seconds", {{"type", "integer"}, {"minimum", 5}, {"maximum", 600}}} }), Permission::Control,
+			[](const json& arguments, bool& isError, const Tools::Context& context) { return RecordAnimation(arguments, isError, context.progress); } });
 
 		tools.push_back({ "place_lot",
 			"Places a lot by the instance ID of its lot configuration exemplar (as the game's PlaceLot command): x and z are its middle cell (estimated_rect shows the cells it covers), facing north/east/south/west (default south), plop_effects (default true). Checks that the lot is loaded and previews its size, name and the cells it would cover; the game charges the plop cost and may refuse the place. Asks for confirmation; dry_run=true only previews. Cannot be undone.",

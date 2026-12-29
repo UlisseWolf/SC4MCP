@@ -82,7 +82,7 @@ every such change asks for a confirmation first.
 | `get_services` | `per_building` (bool) | Education (coverage, EQ, grades), health (coverage, patients against capacity, life expectancy), police, jails, crime and fire; with `per_building=true`, schools and hospitals with capacity and radius, police and fire stations and jails. |
 | `list_buildings` | `name_contains`, `occupant_group` (e.g. `0x1503`), `limit` (1-2000), `offset` | Buildings with exemplar ID, city cells and monthly cost; paged with `next_offset`. |
 | `list_lots` | `zone`, `state` (`occupied`, `vacant`, `abandoned`...), `powered` (bool), `limit`, `offset` | Lots with a building: zone, state, occupancy, population and capacity per type, wealth, land value, power and road access. |
-| `query_cell` | `x`, `z` | One cell: zone, lot and building, land value, pollution, crime, police and fire coverage, power, congestion. |
+| `query_cell` | `x`, `z` | One cell: zone, lot and building, land value, pollution, crime, police and fire coverage, power, congestion, travellers per type. |
 | `get_map_stats` | `map`, `top` (0-50), `developed_only` (bool) | Min, max, average, histogram and worst cells of `zones`, `land_value`, `crime`, `air_pollution`, `water_pollution`, `garbage`, `fire_protection`, `police_coverage`, `congestion` or `powered`. |
 | `list_graphs` | - | Every graph of the Graphs window with the history type and label of each line. |
 | `get_history` | `graph` or `history_types`, `months` (1-600) | Monthly values of a graph's lines, or of any history types. |
@@ -132,7 +132,7 @@ placed in late folders on purpose.
 |---|---|---|---|
 | `set_speed` | `speed` (0-4) | Pause (0) or run at speed 1 to 4; returns the state once the game has applied it. | `AllowControl=1` |
 | `wait_months` | `months` (1-120), `speed` (1-4), `timeout_seconds` (5-600, default 50) | Runs N game months, then pauses and returns the city status. Sends progress notifications. | `AllowControl=1` |
-| `save_city` | - | Saves the city, as Ctrl+S. | `AllowControl=1` |
+| `save_city` | `quick` | Saves the city, as Ctrl+S; `quick=true` saves as `SaveCityQuick`. | `AllowControl=1` |
 | `set_funding` | `department`, `percent` | Funding slider of a budget department. | `AllowControl=1` |
 | `set_building_funding` | `x`, `z`, `percent`, `purpose` (optional) | Local funding of one building. | `AllowControl=1` |
 | `set_tax` | `type` (`r_low`... `i_hightech`, `residential`, `commercial`, `industrial`, `all`), `rate` (0-20) | Tax rate, in 0.1 steps. | `AllowControl=1` |

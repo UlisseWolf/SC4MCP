@@ -343,8 +343,8 @@ namespace
 					if (maximum == 0 && produced == 0) continue; // power poles, substations
 					json plant{ {"name", BuildingName(occupant)}, {"exemplar", Hex(BuildingType(occupant))}, {"cells", BuildingCells(occupant)},
 						{"produced", produced}, {"used", used}, {"max_output", maximum},
-						{"efficiency_percent", power->GetCurrentPlantEfficiencyPercent(occupant)},
-						{"condition_percent", power->GetCurrentPlantConditionPercent(occupant)} };
+						{"efficiency_percent", PercentageGetter(power, kPowerGetPlantEfficiency, occupant) * 100.0f},
+						{"condition_percent", PercentageGetter(power, kPowerGetPlantCondition, occupant) * 100.0f} };
 					if (maximum > 0) plant["load_percent"] = 100.0 * used / maximum;
 					int64_t cost = 0;
 					if (power->GetMonthlyPowerGenerationCost(occupant, cost)) plant["monthly_generation_cost"] = cost;
@@ -436,7 +436,7 @@ namespace
 			long long jailUpkeep = 0;
 			for (cISC4Occupant* occupant : AllBuildings(city)) if (police->IsJail(occupant)) jailUpkeep += police->GetJailCurrentUpkeepCost(occupant);
 			out["jails"] = json{ {"jails", police->GetJailCount()}, {"capacity", police->GetJailCapacity()},
-				{"inmates", police->GetJailPopulation()}, {"jailed_percent", police->GetJailedPercentage()},
+				{"inmates", police->GetJailPopulation()}, {"jailed_percent", PercentageGetter(police, kPoliceGetJailedPercentage) * 100.0f},
 				{"monthly_upkeep", jailUpkeep} };
 		}
 		if (cISC4CrimeSimulator* crime = city->GetCrimeSimulator())
@@ -490,7 +490,7 @@ namespace
 				}
 				else if (isPolice)
 				{
-					b["efficiency"] = police->GetStationEfficiency(occupant);
+					b["efficiency"] = PercentageGetter(police, kPoliceGetStationEfficiency, occupant);
 					b["dispatch_radius"] = police->GetStationDispatchRadius(occupant);
 					b["arrests"] = police->GetPoliceStationArrestCount(occupant);
 					b["crimes"] = police->GetPoliceStationCrimeCount(occupant);
@@ -523,7 +523,7 @@ namespace
 		if (lot->GetBoundingRect(rect)) l["cells"] = json{ {"x1", rect.topLeftX}, {"z1", rect.topLeftY}, {"x2", rect.bottomRightX}, {"z2", rect.bottomRightY} };
 		l["zone"] = ZoneName(static_cast<int32_t>(lot->GetZoneType()));
 		l["state"] = StateName(static_cast<uint32_t>(lot->GetState()));
-		l["occupancy_percent"] = lot->GetOccupancy() * 100.0f;
+		l["occupancy_percent"] = PercentageGetter(lot, kLotGetOccupancy) * 100.0f;
 		l["wealth"] = lot->GetOccupantWealth();
 		l["land_value"] = lot->GetLandValue();
 		l["condition"] = lot->GetCondition();
@@ -601,7 +601,24 @@ namespace
 			out["powered"] = power->IsPowered(x, z);
 			out["power_consumption"] = power->GetMonthlyConsumption(x, z);
 		}
-		if (cISC4TrafficSimulator* traffic = city->GetTrafficSimulator()) out["congestion"] = GridValue(traffic->GetCongestionMap(), x, z);
+		if (cISC4TrafficSimulator* traffic = city->GetTrafficSimulator())
+		{
+			out["congestion"] = GridValue(traffic->GetCongestionMap(), x, z);
+			// The order of cISC4TrafficSimulator::TravelType.
+			static const char* const types[] = { "walk", "car", "bus", "passenger_train", "freight_truck", "freight_train", "subway", "elevated_train", "monorail" };
+			json travellers = json::object();
+			for (uint32_t type = 0; type < std::size(types); ++type)
+			{
+				uint32_t usage = 0;
+				for (const bool evening : { false, true })
+				{
+					const auto* density = traffic->GetTrafficEdgeDensity(static_cast<uint8_t>(x), static_cast<uint8_t>(z), static_cast<cISC4TrafficSimulator::TravelType>(type), evening);
+					if (density) usage += density->usage;
+				}
+				if (usage) travellers[types[type]] = usage;
+			}
+			out["travellers"] = travellers;
+		}
 		return out;
 	}
 

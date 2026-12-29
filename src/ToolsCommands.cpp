@@ -364,7 +364,8 @@ namespace
 		if (name.empty()) return Error("Empty command.");
 		const uint32_t length = static_cast<uint32_t>(line.size());
 
-		if (server->GetCommandIDFromCommandString(line.c_str(), static_cast<int32_t>(length)) == 0)
+		// The lookup takes the command name alone: with the arguments after it, no command matches.
+		if (server->GetCommandIDFromCommandString(name.c_str(), static_cast<int32_t>(name.size())) == 0)
 		{
 			const KnownCommand* known = FindKnown(name);
 			std::string message = "The game has no command \"" + name + "\" registered now.";
@@ -752,9 +753,11 @@ namespace
 			plan["size"] = json{ {"x", sizeX}, {"z", sizeZ} };
 			// East and west facings turn the lot by 90 degrees.
 			const int32_t spanX = static_cast<int32_t>(facing % 2 ? sizeZ : sizeX), spanZ = static_cast<int32_t>(facing % 2 ? sizeX : sizeZ);
-			Rect r{ x, z, x + std::max(spanX, 1) - 1, z + std::max(spanZ, 1) - 1 };
+			// PlaceLot takes the middle cell of the lot. With an even size that is the cell after the middle.
+			const int32_t left = x - spanX / 2, top = z - spanZ / 2;
+			Rect r{ left, top, left + std::max(spanX, 1) - 1, top + std::max(spanZ, 1) - 1 };
 			plan["estimated_rect"] = RectJson(r);
-			if (!InCity(city, r.x2, r.z2)) plan["warning"] = "The lot may extend past the edge of the city from this cell; the game will refuse it.";
+			if (!InCity(city, r.x1, r.z1) || !InCity(city, r.x2, r.z2)) plan["warning"] = "The lot may extend past the edge of the city from this cell; the game will refuse it.";
 			else
 			{
 				size_t lots = 0, plopped = 0;
@@ -809,6 +812,7 @@ namespace
 		json plan{ {"action", "place_network"}, {"network", kNetworks[type]}, {"type", type}, {"from", json{ {"x", x1}, {"z", z1} }}, {"to", json{ {"x", x2}, {"z", z2} }},
 			{"length_cells", length} };
 		if (x1 != x2 && z1 != z2 && std::abs(x2 - x1) != std::abs(z2 - z1)) plan["note"] = "The ends are not on a straight or diagonal line: the game draws its own path between them, as when dragging the tool.";
+		plan["warning"] = "The game does not report a refused path (slope, lots in the way). Look at a snapshot to see what it built.";
 		plan["command"] = "PlaceNetwork " + std::to_string(type) + " " + std::to_string(x1) + " " + std::to_string(z1) + " " + std::to_string(x2) + " " + std::to_string(z2);
 		return plan;
 	}
@@ -915,9 +919,11 @@ namespace
 			if (result.contains("error")) return result;
 			results.push_back(result);
 		}
-		if (record) RecordChange(description, json::array());
+		const bool applied = std::all_of(results.begin(), results.end(), [](const json& r) { return r.value("ok", false); });
+		if (record && applied) RecordChange(description, json::array());
 		json out = plan;
-		out["applied"] = true;
+		out["applied"] = applied;
+		if (!applied) out["warning"] = "The game refused the command.";
 		out["results"] = results;
 		return out;
 	}
@@ -1211,7 +1217,7 @@ namespace ToolsCommon
 			[](const json& arguments, bool& isError, const Tools::Context&) { return TakeSnapshot(arguments, isError); } });
 
 		tools.push_back({ "place_lot",
-			"Places a lot by the instance ID of its lot configuration exemplar (as the game's PlaceLot command): x and z are the cell of its corner, facing north/east/south/west (default south), plop_effects (default true). Checks that the lot is loaded and previews its size, name and the cells it would cover; the game charges the plop cost and may refuse the place. Asks for confirmation; dry_run=true only previews. Cannot be undone.",
+			"Places a lot by the instance ID of its lot configuration exemplar (as the game's PlaceLot command): x and z are its middle cell (estimated_rect shows the cells it covers), facing north/east/south/west (default south), plop_effects (default true). Checks that the lot is loaded and previews its size, name and the cells it would cover; the game charges the plop cost and may refuse the place. Asks for confirmation; dry_run=true only previews. Cannot be undone.",
 			Schema(WithConfirm({ {"lot", {{"type", "string"}, {"description", "Lot configuration exemplar instance ID, e.g. \"0x6534284a\"."}}}, {"x", {{"type", "integer"}}}, {"z", {{"type", "integer"}}},
 				{"facing", {{"type", "string"}}}, {"plop_effects", {{"type", "boolean"}}} }), json::array({ "lot", "x", "z" })), Permission::Build,
 			PlanTool(PlanLot) });

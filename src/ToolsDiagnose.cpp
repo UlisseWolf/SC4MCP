@@ -185,7 +185,7 @@ namespace
 				}
 				if (lot->GetNeedsPower() && !lot->GetHasPower()) ++unpowered;
 				if (growable && !lot->HasRoadAccess()) ++noRoad;
-				if (growable && lot->GetState() == cISC4Lot::HabitationState::Occupied && lot->GetOccupancy() < 0.5f) ++lowOccupancy;
+				if (growable && lot->GetState() == cISC4Lot::HabitationState::Occupied && PercentageGetter(lot, kLotGetOccupancy) < 0.5f) ++lowOccupancy;
 			}
 		}
 		out["lots"] = json{ {"by_state", states}, {"growable", growables}, {"unpowered", unpowered}, {"growable_without_road_access", noRoad},
@@ -279,7 +279,7 @@ namespace
 			const uint32_t state = static_cast<uint32_t>(lot->GetState());
 			static const char* const kStates[] = { "created", "ready", "constructing", "occupied", "vacant", "destructing", "destroyed" };
 			out["state"] = state < 7 ? kStates[state] : "unknown";
-			out["occupancy_percent"] = lot->GetOccupancy() * 100.0f;
+			out["occupancy_percent"] = PercentageGetter(lot, kLotGetOccupancy) * 100.0f;
 			if (lot->GetState() == cISC4Lot::HabitationState::Vacant)
 			{
 				const int32_t reason = static_cast<int32_t>(lot->GetVacateReason());
@@ -288,7 +288,7 @@ namespace
 			}
 			if (lot->GetNeedsPower() && !lot->GetHasPower()) reasons.push_back("The lot needs power and has none.");
 			if (!lot->HasRoadAccess() && zone >= 1 && zone <= 9) reasons.push_back("The lot has no road access.");
-			if (lot->GetState() == cISC4Lot::HabitationState::Occupied && lot->GetOccupancy() < 0.5f) reasons.push_back("The building is less than half occupied: demand for its type is weak here.");
+			if (lot->GetState() == cISC4Lot::HabitationState::Occupied && PercentageGetter(lot, kLotGetOccupancy) < 0.5f) reasons.push_back("The building is less than half occupied: demand for its type is weak here.");
 		}
 		else if (zone >= 1 && zone <= 9 && zones)
 		{
@@ -379,7 +379,26 @@ namespace
 		const uint16_t type = value->GetType();
 		const bool isArray = (type & cIGZVariant::TypeArray) != 0;
 		const uint16_t base = type & 0x00FF;
-		const uint32_t count = isArray ? std::min<uint32_t>(value->GetCount(), 4096) : 1;
+		if (!isArray)
+		{
+			// A single value is stored in the variant itself: the Ref functions would return the value as a pointer.
+			switch (base)
+			{
+			case cIGZVariant::Bool: return value->GetValBool();
+			case cIGZVariant::Uint8: return value->GetValUint8();
+			case cIGZVariant::Sint8: return value->GetValSint8();
+			case cIGZVariant::Uint16: return value->GetValUint16();
+			case cIGZVariant::Sint16: return value->GetValSint16();
+			case cIGZVariant::Uint32: return Hex(value->GetValUint32());
+			case cIGZVariant::Sint32: return value->GetValSint32();
+			case cIGZVariant::Uint64: return value->GetValUint64();
+			case cIGZVariant::Sint64: return value->GetValSint64();
+			case cIGZVariant::Float32: return value->GetValFloat32();
+			case cIGZVariant::Float64: return value->GetValFloat64();
+			default: return "(unsupported type " + Hex(type) + ")";
+			}
+		}
+		const uint32_t count = std::min<uint32_t>(value->GetCount(), 4096);
 		json values = json::array();
 		auto hexValue = [](uint32_t v) { return Hex(v); };
 		switch (base)
@@ -398,11 +417,15 @@ namespace
 		case cIGZVariant::Char:
 		{
 			const char* d = value->RefChar();
-			return d ? json(std::string(d, d + value->GetCount())) : json(nullptr);
+			return d ? json(std::string(d, d + count)) : json(nullptr);
+		}
+		case cIGZVariant::RZChar:
+		{
+			const char* d = value->RefRZChar();
+			return d ? json(std::string(d, d + count)) : json(nullptr);
 		}
 		default: return "(unsupported type " + Hex(type) + ")";
 		}
-		if (!isArray && values.size() == 1) return values[0];
 		return values;
 	}
 

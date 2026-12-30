@@ -105,15 +105,16 @@ namespace
 		"view ones, and dedicated tools place lots and networks, demolish, shape the terrain, move the camera and take "
 		"screenshots. Regions: list_regions, load_region, list_region_cities, load_city (any tile, by name or position) and "
 		"exit_to_region; they and get_game_info also work in the region view. "
-		"The game must be running with a city open; while a dialog is open the tools time out.";
+		"The game must be running with a city open. A modal dialog stops the game time: list_dialogs reads the open "
+		"dialogs and press_dialog_button presses one of their buttons.";
 
 	constexpr const char* kCodeModeInstructions =
 		"SC4MCP reads and controls the SimCity 4 city that is open in the game. It has three tools: search finds the other "
 		"tools and gives their TypeScript signatures; execute runs a JavaScript script that calls them as sc4.<tool>(args) and "
 		"returns only what the script selects; execute_write can also call the tools that change the city. Tool names in "
 		"prompts are these script functions. Start with sc4.get_city_status(). Money values are in simoleons. Cells are (x, z) "
-		"city cells. Change the city (funding, taxes, ordinances, zoning, saving, building, terrain, game commands) only when "
-		"the user asks. The game must be running with a city open; while a dialog is open the tools time out.";
+		"city cells. A modal dialog stops the game time: sc4.list_dialogs() reads it. Change the city (funding, taxes, ordinances, zoning, saving, building, terrain, game commands) only when "
+		"the user asks. The game must be running with a city open.";
 
 	json Error(const json& id, int code, const std::string& message)
 	{

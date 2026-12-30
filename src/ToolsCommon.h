@@ -5,12 +5,14 @@
 #pragma once
 #include "Tools.h"
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <map>
 #include <string>
 #include <vector>
 
+class cIGZWin;
 class cISC4City;
 class cISC4DepartmentBudget;
 class cISC4Lot;
@@ -52,6 +54,7 @@ namespace ToolsCommon
 	void AddMoreTools(std::vector<ToolDef>& tools);
 	void AddCommandTools(std::vector<ToolDef>& tools);
 	void AddRegionTools(std::vector<ToolDef>& tools);
+	void AddDialogTools(std::vector<ToolDef>& tools);
 	void AddCodeModeTools(std::vector<ToolDef>& tools);
 	bool IsCodeModeTool(const std::string& name);
 
@@ -86,8 +89,32 @@ namespace ToolsCommon
 	// Accepts 1234, "1234", "0x4D2". Throws std::invalid_argument for anything else.
 	uint32_t ParseId(const json& value);
 
+	// Calls a getter that returns SC4Percentage (one float) by value, which MSVC writes through a hidden pointer. The
+	// gzcom-dll headers declare these as float or uint32_t, so calling them through the header corrupts the stack.
+	template <typename... Args>
+	float PercentageGetter(void* object, size_t slot, Args... args)
+	{
+		using Getter = float* (__thiscall*)(void*, float*, Args...);
+		float result = 0;
+		(*reinterpret_cast<Getter**>(object))[slot](object, &result, args...);
+		return result;
+	}
+	// vtable slots of those getters (1.1.641, checked in the disassembly).
+	constexpr size_t kLotGetOccupancy = 61;
+	constexpr size_t kPoliceGetStationEfficiency = 25, kPoliceGetJailedPercentage = 36;
+	constexpr size_t kPowerGetPlantEfficiency = 45, kPowerGetPlantCondition = 46;
+
 	// Runs work on the game thread and returns its JSON result; sets isError on a timeout or an "error" key.
-	json OnGameThread(const std::function<json()>& work, bool& isError);
+	json OnGameThread(const std::function<json()>& work, bool& isError, std::chrono::milliseconds timeout = std::chrono::milliseconds(10000));
+
+	// The modal dialogs that are open now, as list_dialogs describes them. Runs on the game thread.
+	json ModalDialogs();
+
+	// Presses a button of an open dialog, with the arguments of press_dialog_button. Runs on the game thread.
+	json PressDialogButton(const json& arguments);
+
+	// Clicks in the middle of a window, as the mouse does. Runs on the game thread.
+	void ClickWindow(cIGZWin* window);
 
 	// A handler that runs work on the game thread.
 	Handler GameThread(std::function<json(const json& arguments)> work);

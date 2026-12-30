@@ -176,7 +176,8 @@ namespace
 	{
 		std::vector<Tile> tiles;
 		SC4List<cRZAutoRefCount<cISC4RegionalCity>> list;
-		if (!region || !region->GetAllCities(list)) return tiles;
+		if (!region) return tiles;
+		region->GetAllCities(list); // returns false although it fills the list
 		for (const auto& entry : list)
 		{
 			cISC4RegionalCity* city = entry;
@@ -368,6 +369,10 @@ namespace
 	{
 		cISC4AppPtr app;
 		if (!app || !app->GetCity()) return Error("No city is open.");
+		if (arguments.value("save", true) && !arguments.value("show_dialog", false) && app->GetCity()->IsSaveDisabled())
+		{
+			return Error("The game does not allow a save now (usually a disaster is running), so the city stays open. Try again when it is over, or pass save=false to leave without saving.");
+		}
 		cRZBaseString name;
 		app->GetCity()->GetCityName(name);
 		return json{ {"action", "exit_to_region"}, {"city", name.ToChar()}, {"save", arguments.value("save", true)}, {"show_dialog", arguments.value("show_dialog", false)} };

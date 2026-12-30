@@ -220,7 +220,12 @@ namespace
 		const std::string args = Dump(arguments);
 		script.callLog.push_back(name + " " + args.substr(0, kMaxLoggedArgs) + " -> " + (isError ? "error " + Dump(result.value("error", json())) : "ok") + ", "
 			+ std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count()) + " ms");
-		if (isError) return Reply(ctx, json{ {"error", result.is_object() && result.contains("error") ? result["error"] : json(Dump(result))} });
+		if (isError)
+		{
+			json error = result.is_object() && result.contains("error") ? result["error"] : json(Dump(result));
+			if (result.contains("open_dialogs") && error.is_string()) error = error.get<std::string>() + " open_dialogs: " + Dump(result["open_dialogs"]);
+			return Reply(ctx, json{ {"error", error} });
+		}
 		return Reply(ctx, json{ {"result", std::move(result)} });
 	}
 

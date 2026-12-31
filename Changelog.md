@@ -17,6 +17,10 @@ All notable changes to SC4MCP are listed here, newest first. Versions follow
 - Fixed: lot occupancy, jailed percent, police station efficiency and power plant efficiency and condition were read
   with the wrong signature, which gave wrong values and could corrupt the stack. The game returns these as
   `SC4Percentage` through a hidden pointer; the gzcom-dll headers declare `float` or `uint32_t`.
+- Code mode, on by default (`CodeMode=1`): the client gets `search`, `execute` and `execute_write` instead of the 75
+  tools. Scripts in JavaScript (QuickJS-ng) call the tools as `sc4.<tool>(args)` and return only what they select.
+  `search` gives the TypeScript argument and result types of each tool. `execute_write` asks once per script for
+  the changes. Scripts are saved in `SC4MCP_scripts`. `CodeMode=0` gives the tools as before.
 
 ## 1.5.0
 

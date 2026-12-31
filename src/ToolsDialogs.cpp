@@ -192,6 +192,11 @@ namespace
 	}
 }
 
+namespace
+{
+	const std::string kDialog = "{ id: string; title: string; modal: boolean; text: string[]; buttons: { id: string; caption: string; enabled: boolean }[] }";
+}
+
 namespace ToolsCommon
 {
 	json PressDialogButton(const json& arguments) { return Press(arguments); }
@@ -218,7 +223,8 @@ namespace ToolsCommon
 	{
 		tools.push_back({ "list_dialogs",
 			"The open dialogs of the game, the modal ones first: window ID, title, text, buttons (ID, caption, enabled) and whether the dialog is modal. A modal dialog stops the game time until the player answers it. The text of advisor and news dialogs is HTML and may be missing here: take_snapshot shows it. Works in the region view too.",
-			Schema(json::object()), Permission::Read, GameThread([](const json&) { return ListDialogs(); }) });
+			Schema(json::object()), Permission::Read, GameThread([](const json&) { return ListDialogs(); }),
+			"{ count: number; dialogs: " + kDialog + "[] }" });
 
 		const Handler press = Guarded(PreviewPress, Press,
 			[](const json& p) { return "Press \"" + (p["caption"] == "" ? p["button"] : p["caption"]).get<std::string>() + "\" in the dialog \"" + p["title"].get<std::string>() + "\"?"; });
@@ -233,6 +239,8 @@ namespace ToolsCommon
 				json result = press(arguments, isError, context);
 				if (!isError && result.contains("pressed")) AddResult(result);
 				return result;
-			} });
+			},
+			"{ action: string; dialog: string; title: string; button: string; caption: string; dry_run?: boolean; confirmation_required?: boolean;"
+			" cancelled?: boolean; note?: string; pressed?: boolean; closed?: boolean; open_dialogs?: " + kDialog + "[] }" });
 	}
 }

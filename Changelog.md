@@ -5,6 +5,8 @@ All notable changes to SC4MCP are listed here, newest first. Versions follow
 
 ## Unreleased
 
+- Fixed: `run_scenario` did not apply `set_altitude`, `apply_terrain_brush`, `place_building` and `place_text_decal`
+  steps: they only previewed, and the step passed.
 - New tool `record_animation`: records the city view with the game's own animation recorder.
 - New tools `list_dialogs` (title, text and buttons of the open dialogs, modal or not) and `press_dialog_button`.
 - A tool that times out because a modal dialog is open returns that dialog in `open_dialogs`. `wait_months` stops when
